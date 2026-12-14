@@ -18,8 +18,8 @@ BASE = "https://naverapihub.apigw.ntruss.com"
 # 네이버 뉴스 검색은 긴 자연어 질의에 약합니다. 짧은 질의 여러 개로 나눕니다.
 TOPICS = {
     "comp": {"label": "경쟁사", "src": "news",
-             "q": ["맥스컷", "헬스헬퍼", "비에날씬", "푸드올로지", "콜레올로지",
-                   "뉴오리진 다이어트", "바이탈뷰티", "닥터블릿", "푸응 다이어트"]},
+             # 마지막 보루입니다. 평소에는 워크플로의 RIVALS_CSV 가 덮어씁니다.
+             "q": ["헬스헬퍼", "비에날씬", "푸드올로지", "에스더포뮬러"]},
     "new":  {"label": "신제품 출시", "src": "news",
              "q": ["건강기능식품 출시", "건기식 신제품", "이너뷰티 출시",
                    "유산균 출시", "다이어트 건기식 출시"]},
@@ -54,8 +54,9 @@ def ask(key, default=None):
     return default
 
 
-def ask_list(key, limit=20):
-    v = ask(key) or os.environ.get(key.upper().replace(" ", "_"), "")
+def ask_list(key, limit=20, env=""):
+    # 환경변수 이름은 영문이어야 합니다. GitHub Actions 가 한글 이름을 못 받습니다.
+    v = ask(key) or (os.environ.get(env, "") if env else "")
     out, seen = [], set()
     for x in v.split(","):
         x = re.sub(r"[^가-힣A-Za-z0-9 ._-]", "", x).strip()
@@ -65,12 +66,15 @@ def ask_list(key, limit=20):
     return out[:limit]
 
 
-_qs = ask_list("뉴스키워드")
+# 경쟁사 질의는 (1) 요청 본문, (2) 워크플로가 넘기는 NEWS_KEYWORDS, (3) 아래 기본값 순입니다.
+# 예약 실행은 요청 본문이 비어서 (2) 로 떨어집니다. 예전에는 (2) 가 없어 (3) 으로 갔고,
+# 그 기본값이 추적 목록과 어긋난 채 굳어 있었습니다(에스더포뮬러 누락, 안 쓰는 브랜드 5개).
+_qs = ask_list("뉴스키워드", env="NEWS_KEYWORDS")
 if _qs:
     TOPICS["comp"]["q"] = _qs
     print("경쟁사 질의를 요청값으로 교체: " + ", ".join(_qs))
 else:
-    print("경쟁사 질의: 스크립트 기본값")
+    print("경쟁사 질의: 스크립트 기본값 " + ", ".join(TOPICS["comp"]["q"]))
 
 DAYS = 7           # 수집한 날 기준 지난 7일. 모든 주제에 똑같이 적용합니다.
 DAYS_BY_TOPIC = {}
