@@ -47,16 +47,6 @@ jobs:
 
       - run: pip install requests
 
-      - name: 네이버 연결 확인
-        run: |
-          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 \
-            https://naverapihub.apigw.ntruss.com/search-trend/v1/search || echo 000)
-          echo "ntruss 응답 코드: $code"
-          if [ "$code" = "000" ]; then
-            echo "::error::러너에서 네이버 API 게이트웨이에 닿지 못했습니다."
-            exit 1
-          fi
-
       - name: 요청 본문 저장
         shell: bash
         env:
@@ -104,6 +94,17 @@ jobs:
           echo "kw=$KW"       >> "$GITHUB_OUTPUT"
           echo "trend=$TREND" >> "$GITHUB_OUTPUT"
           echo "이번에 돌릴 것: 뉴스=$NEWS 키워드=$KW 트렌드=$TREND"
+
+      - name: 네이버 연결 확인
+        if: steps.plan.outputs.news == '1' || steps.plan.outputs.kw == '1'
+        run: |
+          code=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 15 \
+            https://naverapihub.apigw.ntruss.com/search-trend/v1/search || echo 000)
+          echo "ntruss 응답 코드: $code"
+          if [ "$code" = "000" ]; then
+            echo "::error::러너에서 네이버 API 게이트웨이에 닿지 못했습니다."
+            exit 1
+          fi
 
       - name: 뉴스 수집
         if: steps.plan.outputs.news == '1'
@@ -196,6 +197,7 @@ jobs:
         run: python trend_sources.py
 
       - name: 결과 커밋
+        if: steps.plan.outputs.news == '1' || steps.plan.outputs.kw == '1' || steps.plan.outputs.trend == '1'
         run: |
           git config user.name  "naver-collector"
           git config user.email "actions@users.noreply.github.com"
@@ -204,6 +206,14 @@ jobs:
           stamp=$(TZ=Asia/Seoul date +%Y-%m-%d_%H%M)
           for f in naver_news.json naver_keywords.json trend_sources.json; do
             [ -f "$f" ] && cp "$f" "data/${stamp}_${f}" && cp "$f" "data/latest_${f}"
+          done
+          # 타임스탬프 스냅샷은 되짚어 볼 때만 씁니다. 종류별 최근 8개만 남깁니다.
+          # 안 지우면 수집 한 번에 2~3MB 씩 저장소가 커집니다.
+          for kind in naver_news naver_keywords trend_sources; do
+            ls -1 data/20??-??-??_????_"$kind".json 2>/dev/null | sort | head -n -8 | while read -r old; do
+              git rm -q --ignore-unmatch -- "$old" 2>/dev/null || rm -f -- "$old"
+              echo "오래된 스냅샷 삭제: $old"
+            done
           done
           # 실행 목록: 어떤 요청이 언제 돌았는지 한 줄씩 쌓습니다.
           printf '%s\t%s\t%s\n' "$stamp" "${GITHUB_RUN_ID:-manual}" "$(head -c 200 request.txt | tr '\n' ' ')" \
@@ -221,6 +231,7 @@ jobs:
           exit 1
 
       - uses: actions/upload-artifact@v4
+        if: steps.plan.outputs.news == '1' || steps.plan.outputs.kw == '1' || steps.plan.outputs.trend == '1'
         with:
           name: naver-json
           path: '*.json'
