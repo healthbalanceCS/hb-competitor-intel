@@ -2,7 +2,11 @@ name: 네이버 수집
 
 on:
   schedule:
+    # GitHub 의 예약 실행은 밀리거나 아예 건너뜁니다. 2026-12-14 월요일에 한 번도 안 돌았습니다.
+    # 그래서 월요일 아침에 세 번 겁니다. 이미 오늘 수집했으면 아래 "돌릴 작업 정하기" 가 건너뜁니다.
     - cron: '41 23 * * 0'   # UTC 일 23:41 = KST 월 08:41
+    - cron: '17 1 * * 1'    # UTC 월 01:17 = KST 월 10:17
+    - cron: '53 3 * * 1'    # UTC 월 03:53 = KST 월 12:53
   issues:
     types: [opened]
   workflow_dispatch:
@@ -11,6 +15,12 @@ on:
         description: '키워드 (쉼표 구분). 비우면 주간 기본 목록 전체'
         required: false
         default: ''   # 비우면 WEEKLY 전체를 돕니다
+
+# 두 요청이 겹치면 결과 커밋에서 runs.tsv 가 충돌해 푸시가 깨집니다(2026-12-11 #34).
+# 앞의 실행이 끝날 때까지 기다리게 합니다. 취소하지는 않습니다.
+concurrency:
+  group: naver-collect
+  cancel-in-progress: false
 
 permissions:
   contents: write
@@ -81,6 +91,14 @@ jobs:
               "트렌드:"*) TREND=1 ;;
               "리서치:"*) KW=1 ;;
             esac
+          fi
+          # 예약이 여러 번 걸려 있습니다. 오늘 이미 키워드를 수집했으면 그냥 넘어갑니다.
+          if [ "$EVENT" = "schedule" ]; then
+            TODAY=$(TZ=Asia/Seoul date +%F)
+            if grep -q "\"collected_at\": \"$TODAY\"" data/latest_naver_keywords.json 2>/dev/null; then
+              NEWS=0; KW=0; TREND=0
+              echo "오늘($TODAY) 이미 수집했습니다. 이번 예약은 건너뜁니다."
+            fi
           fi
           echo "news=$NEWS"   >> "$GITHUB_OUTPUT"
           echo "kw=$KW"       >> "$GITHUB_OUTPUT"
@@ -192,8 +210,15 @@ jobs:
             >> data/runs.tsv
           git add data
           git diff --staged --quiet || git commit -m "수집 $stamp"
-          git pull --rebase --autostash || true
-          git push
+          # 예전에는 pull 이 실패해도 || true 로 삼키고 push 해서 exit 128 로 끝났습니다.
+          # 이제 충돌이 나면 되돌리고 다시 시도하고, 세 번 다 실패하면 실패로 끝냅니다.
+          for i in 1 2 3; do
+            git rebase --abort 2>/dev/null || true
+            if git pull --rebase --autostash && git push; then exit 0; fi
+            sleep $((i * 7))
+          done
+          echo "::error::결과를 푸시하지 못했습니다"
+          exit 1
 
       - uses: actions/upload-artifact@v4
         with:
