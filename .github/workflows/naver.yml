@@ -22,6 +22,13 @@ concurrency:
   group: naver-collect
   cancel-in-progress: false
 
+# 추적 경쟁사. 키워드 수집과 뉴스 수집이 같이 씁니다.
+# 대시보드 설정에서 경쟁사를 바꾸면 여기도 같이 고치세요.
+# 예전에는 뉴스 쪽만 naver_news.py 안에 따로 박혀 있어서, 예약 실행이
+# 1년 가까이 묵은 목록으로 검색했습니다.
+env:
+  RIVALS_CSV: "헬스헬퍼, 비에날씬, 푸드올로지, 에스더포뮬러"
+
 permissions:
   contents: write
   issues: write
@@ -111,6 +118,8 @@ jobs:
         env:
           NCP_KEY_ID: ${{ secrets.NCP_KEY_ID }}
           NCP_KEY: ${{ secrets.NCP_KEY }}
+          # 요청 본문에 뉴스키워드가 없으면(예약 실행) 이 값을 씁니다.
+          NEWS_KEYWORDS: ${{ env.RIVALS_CSV }}
         run: python naver_news.py
 
       - name: 키워드 수집
@@ -129,7 +138,10 @@ jobs:
         run: |
           # 우리 브랜드와 추적 경쟁사. 대시보드 설정과 같이 손봐야 합니다.
           OURS="스키니랩"
-          RIVALS=("헬스헬퍼" "비에날씬" "푸드올로지" "에스더포뮬러")
+          IFS=',' read -ra RIVALS <<< "$RIVALS_CSV"
+          for i in "${!RIVALS[@]}"; do
+            RIVALS[$i]=$(printf '%s' "${RIVALS[$i]}" | sed 's/^ *//; s/ *$//')
+          done
           # 주간 자동 실행 대상 = 스키니랩 + 추적 경쟁사 4곳 + 자사 SKU 키워드.
           # 앞의 5개가 경쟁사 비교 묶음입니다. 순서를 바꾸지 마세요.
           # naver_keyword.py 가 앞에서부터 5개씩 끊어 호출하므로, 순서가 곧 묶음입니다.
