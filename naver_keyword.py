@@ -20,6 +20,11 @@ except ImportError:
 CRED = os.path.expanduser("~/.naver_creds.json")
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "naver_keywords.json")
+# 카테고리 캐시. 키워드마다 후보 5개를 찔러보는 데만 호출 5번이 듭니다.
+# 한 키워드의 카테고리는 거의 안 바뀌므로 한 번 정하면 적어두고 다시 씁니다.
+# 90일이 지나면 다시 찾습니다. CATCACHE_OFF=1 이면 캐시를 쓰지 않습니다.
+CATCACHE = os.path.join(HERE, "data", "keyword_categories.json")
+CATCACHE_DAYS = 90
 
 BASE = "https://naverapihub.apigw.ntruss.com"
 TREND = BASE + "/search-trend/v1/search"
@@ -124,6 +129,41 @@ def segment(c, kind, cat, kw, s, e):
     return {lab.get(g, g): round(v / tot * 100, 1) for g, v in sorted(agg.items())}
 
 
+def load_cats():
+    try:
+        with open(CATCACHE, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def save_cats(d):
+    try:
+        os.makedirs(os.path.dirname(CATCACHE), exist_ok=True)
+        with open(CATCACHE, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=2, sort_keys=True)
+    except Exception as ex:
+        print("   카테고리 캐시를 저장하지 못했습니다: %s" % ex, file=sys.stderr)
+
+
+def cached_cat(cache, kw):
+    """아직 쓸 만한 캐시면 (cat_id, name, age_groups) 를, 아니면 None 을 돌려준다."""
+    if os.environ.get("CATCACHE_OFF") == "1":
+        return None
+    v = cache.get(kw)
+    if not isinstance(v, dict) or not v.get("at"):
+        return None
+    try:
+        age = (dt.date.today() - dt.date.fromisoformat(v["at"])).days
+    except Exception:
+        return None
+    if age > CATCACHE_DAYS:
+        return None
+    # 찾지 못했다고 적힌 것도 그대로 믿습니다. 없는 키워드를 매주 5번씩 찌르지 않습니다.
+    return (v.get("cat_id"), v.get("name"), int(v.get("age_groups") or 0))
+
+
 def find_cat(c, kw, s, e):
     """후보 카테고리를 전부 찔러보고 연령 그룹이 가장 많은 것을 채택."""
     best = (None, None, 0)
@@ -195,13 +235,23 @@ def main():
               % len(batches), file=sys.stderr)
 
     # 2) 키워드별 세그먼트 + 문서수
+    cats = load_cats()
+    dirty = False
     for kw in kws:
         print("\n[%s]" % kw, file=sys.stderr)
         data, bi = monthly[kw]
         it = {"monthly": data, "batch": bi}
 
-        print("   카테고리 탐색", file=sys.stderr)
-        cat, name, ngroup = find_cat(c, kw, s, e)
+        hit = cached_cat(cats, kw)
+        if hit:
+            cat, name, ngroup = hit
+            print("   카테고리 (적어둔 값) %s" % (name or "없음"), file=sys.stderr)
+        else:
+            print("   카테고리 탐색", file=sys.stderr)
+            cat, name, ngroup = find_cat(c, kw, s, e)
+            cats[kw] = {"cat_id": cat, "name": name, "age_groups": ngroup,
+                        "at": dt.date.today().isoformat()}
+            dirty = True
         sparse = bool(cat) and ngroup < 3
         it["category"] = {"cat_id": cat, "name": name,
                           "age_groups": ngroup, "sparse": sparse}
@@ -227,6 +277,8 @@ def main():
         out["keywords"][kw] = it
         time.sleep(0.3)
 
+    if dirty:
+        save_cats(cats)
     json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     print("\n저장 완료: " + OUT)
 
