@@ -141,125 +141,6 @@ def source_of(link, orig):
     return "네이버뉴스" if "naver.com" in (link or "") else ""
 
 
-# ── 키워드 후보 자동 추출 ──────────────────────────────────
-# 수집한 제목에서 검색어 리서치에 걸 만한 말을 뽑습니다.
-# 형태소 분석기 없이 어절 기준으로 자르므로 완벽하지 않습니다.
-# 사람이 고르는 후보 목록이지 확정된 키워드가 아닙니다.
-
-STOP = set("""
-출시 론칭 선보여 공개 확대 강화 진출 돌파 달성 기록 공시 선정 개최 진행 모집 오픈
-증가 감소 성장 하락 상승 전년 올해 내년 지난해 이번 최초 최대 최고 국내 해외 업계
-기업 회사 브랜드 제품 시장 소비자 고객 매출 영업 실적 분기 상반기 하반기 기준 대비
-관련 위해 통해 따라 대한 등을 등의 라는 이라 하는 했다 한다 된다 되는 밝혀 전했다
-단독 기획 한정 특가 할인 이벤트 증정 패키지 리뉴얼 캠페인 인터뷰 포토 영상 사진 배합 겨냥 돌파 입점 예고 진행 함유 적용 상품 판매 구매 혜택 행사 확정 예정 임박 마감 돌입
-""".split())
-
-JOSA = ("으로써","으로서","에서는","에게서","으로는","이라는","라는","에서","에게","으로",
-        "까지","부터","보다","처럼","마다","조차","라도","이나","과의","와의","의","을","를",
-        "은","는","이","가","에","로","도","과","와","만","도록")
-
-def strip_josa(w):
-    for j in JOSA:
-        if len(w) > len(j) + 1 and w.endswith(j):
-            return w[: -len(j)]
-    return w
-
-HANGUL = re.compile(r"[가-힣A-Za-z0-9]+")
-
-# 원료명으로 끝나는 꼴. 이너뷰티·건기식 기사에서 가장 자주 쓰이는 어미입니다.
-MAT_TAIL = ("추출물", "분말", "농축액", "발효물", "펩타이드", "콜라겐", "유산균",
-            "프로바이오틱스", "비타민", "오메가3", "효모", "아연", "칼슘", "마그네슘",
-            "루테인", "콘드로이틴", "글루코사민", "히알루론산", "엽산", "철분")
-# 기능성 표현. "X 건강", "X 개선" 같은 두 어절을 잡습니다.
-FUNC_TAIL = ("건강", "개선", "감소", "관리", "완화", "저하", "케어")
-# 제품명 신호. 이 말 바로 앞 어절이 보통 제품명입니다.
-LAUNCH = ("출시", "론칭", "선보", "인정", "출범", "공개")
-SUFFIX_ACID = re.compile(r"산$")   # 감마리놀렌산, 히알루론산
-CODE = re.compile(r"^[가-힣]{2,}[A-Za-z]\d*$|^[가-힣]{2,}[A-Za-z]{1,3}\d+$")
-# 앞에 붙어도 뜻이 없는 말. "동시 개선", "건강 기능성" 같은 조각을 막습니다.
-VAGUE = set("동시 함께 매우 크게 대폭 전반 각종 다양 주요 기능성 종합 품질 국민 전국 가족 안팎 복합 시술 식품안전 통합 맞춤".split())
-# 수량 표현이 든 말은 키워드가 아닙니다. "프린세스 1기" 같은 것.
-COUNTER = re.compile(r"\d+\s*(기|개|회|명|차|종|입|주|탄)\b")
-
-
-def kw_candidates(topics, limit=20):
-    """제목에서 검색어 리서치에 걸 만한 말을 뽑습니다.
-
-    빈도만 보면 원료명이 전부 빠집니다. 감마리놀렌산처럼 기사 한 건에만
-    나오는 말이 오히려 선점 가치가 큽니다. 그래서 꼴을 먼저 보고
-    빈도는 가산점으로만 씁니다.
-    """
-    tally = {}
-
-    def add(term, tid, title, why, pts):
-        term = term.strip()
-        if len(term) < 2 or term.isdigit():
-            return
-        if any(w in STOP for w in term.split()):
-            return
-        if COUNTER.search(term):
-            return
-        if term[0].isdigit():
-            return
-        rec = tally.setdefault(term, {"term": term, "score": 0, "n": 0,
-                                      "topics": set(), "from": title, "why": set()})
-        rec["score"] += pts
-        rec["why"].add(why)
-        rec["topics"].add(tid)
-
-    for tid, t in topics.items():
-        qset = set(t.get("queries", []))
-        for it in t.get("items", []):
-            title = it.get("title", "")
-            raw = HANGUL.findall(title)
-            words = [strip_josa(w) for w in raw]
-            words = [w for w in words if len(w) >= 2]
-            seen_here = set()
-
-            for i, w in enumerate(words):
-                if w in qset or w in STOP:
-                    continue
-                # 원료명 꼴
-                tail = next((x for x in MAT_TAIL if w.endswith(x)), None)
-                if (tail and len(w) > len(tail) + 1) or (len(w) >= 5 and SUFFIX_ACID.search(w)):
-                    add(w, tid, title, "원료명 꼴", 3)   # 어미만인 말(추출물)은 제외
-                # 영문·숫자가 섞인 말 (PDRN, 코엔자임Q10, 코어D)
-                # 한글로 시작해 영문·숫자로 끝나는 꼴만. GS샵·K뷰티처럼 영문이
-                # 앞에 오면 유통사·매체명이라 키워드가 아닙니다.
-                if CODE.match(w):
-                    add(w, tid, title, "성분·제품 코드", 2)
-                # 기능성 두 어절
-                if (i + 1 < len(words) and words[i + 1] in FUNC_TAIL
-                        and w not in FUNC_TAIL and w not in VAGUE):
-                    add(w + " " + words[i + 1], tid, title, "기능성 표현", 3)
-                # 제품명: 출시·론칭 바로 앞
-                if i + 1 < len(words) and words[i + 1].startswith(LAUNCH):
-                    add(w, tid, title, "제품·브랜드명", 2)
-                    if i >= 1:
-                        add(words[i - 1] + " " + w, tid, title, "제품·브랜드명", 2)
-                if w not in seen_here:
-                    seen_here.add(w)
-                    rec = tally.get(w)
-                    if rec:
-                        rec["n"] += 1
-
-    out = []
-    for rec in tally.values():
-        score = rec["score"] + max(0, rec["n"] - 1)   # 여러 기사에 나오면 가산
-        if score < 2:
-            continue
-        out.append({"term": rec["term"], "score": score, "n": rec["n"],
-                    "topic": sorted(rec["topics"])[0], "from": rec["from"],
-                    "note": " · ".join(sorted(rec["why"]))
-                            + (" · 기사 %d건" % rec["n"] if rec["n"] > 1 else "")})
-    out.sort(key=lambda x: (-x["score"], x["term"]))
-
-    phrases = [x["term"] for x in out if " " in x["term"]]
-    kept = [x for x in out
-            if " " in x["term"] or not any(x["term"] in p for p in phrases)]
-    return kept[:limit]
-
-
 # ── 보도자료 RSS ───────────────────────────────────────────
 # 뉴스와이어는 기업이 직접 올리는 보도자료입니다. 기자가 쓴 기사가 아니라
 # 회사 발표문이라, 신제품·프로모션이 기사보다 먼저 올라옵니다.
@@ -400,10 +281,6 @@ def main():
             {"url": feed["url"], "label": feed["label"], "found": len(rows), "kept": kept})
 
     total = sum(len(v["items"]) for v in out["topics"].values())
-    out["kwcand"] = kw_candidates(out["topics"])
-    print("\n키워드 후보 %d개" % len(out["kwcand"]), file=sys.stderr)
-    for k in out["kwcand"][:12]:
-        print("   %-22s %s" % (k["term"], k["note"]), file=sys.stderr)
 
     json.dump(out, open(OUT, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
     print("\n최근 %d일 %d건 저장: %s" % (DAYS, total, OUT))
