@@ -342,6 +342,10 @@ def main():
         it["docs"] = doc_counts(c, kw)
         print("      %s" % it["docs"], file=sys.stderr)
 
+        # 어떤 검색어를 합산했는지 남깁니다. 대시보드가 결과 카드에 그대로 씁니다.
+        g = parse_group(GROUPARG[kw])[1]
+        if len(g) > 1:
+            it["group"] = g
         d = daily.get(kw)
         if d:
             it["days"] = d["days"]
