@@ -94,14 +94,17 @@ def parse_group(arg):
     """'주제어=하위1;하위2' 를 (주제어, [검색어...]) 로 가릅니다.
 
     네이버 검색어트렌드는 한 그룹의 검색어들을 하나로 합산해 지수를 냅니다.
-    대시보드가 쉼표로 주제어를 가르므로 하위 검색어는 세미콜론으로 잇습니다.
+    대시보드가 쉼표로 주제어를 가르므로 하위 검색어는 물결표로 잇습니다.
+    세미콜론을 쓰다가 워크플로의 셸 메타문자 제거(tr -d)에 지워져
+    네 개가 한 덩어리로 붙은 적이 있습니다. 물결표는 지워지지 않습니다.
+    받는 쪽은 둘 다 받아 둡니다.
     '=' 가 없으면 예전처럼 주제어 하나짜리 그룹입니다.
     """
     name, sep, rest = arg.partition("=")
     name = name.strip()
     if not sep:
         return name, [name]
-    subs = [x.strip() for x in rest.split(";") if x.strip()]
+    subs = [x.strip() for x in rest.replace(";", "~").split("~") if x.strip()]
     # 주제어는 네이버가 자동으로 포함하지 않습니다. 직접 넣습니다.
     kws = [name] + [x for x in subs if x != name]
     # 한 그룹 20개가 상한입니다. 넘으면 뒤를 버리고 경고합니다.
