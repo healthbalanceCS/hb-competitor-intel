@@ -38,13 +38,12 @@ jobs:
     runs-on: ubuntu-latest
     # 이슈로 들어온 경우: 저장소 주인이 연 아래 접두어 이슈만 받는다.
     # 공개 저장소라 아무나 이슈를 열 수 있으므로 반드시 필요한 조건입니다.
-    #   리서치:  키워드만    뉴스:  뉴스만    트렌드:  트렌드 리포트만
+    #   리서치:  키워드만    뉴스:  뉴스만
     if: >
       github.event_name != 'issues' ||
       (github.event.issue.user.login == github.repository_owner &&
        (startsWith(github.event.issue.title, '리서치:') ||
-        startsWith(github.event.issue.title, '뉴스:') ||
-        startsWith(github.event.issue.title, '트렌드:')))
+        startsWith(github.event.issue.title, '뉴스:')))
     steps:
       - uses: actions/checkout@v4
 
@@ -80,12 +79,11 @@ jobs:
         run: |
           # 버튼마다 하나씩만 돌게 나눕니다. 예전에는 이슈 하나가 셋을 다 돌렸습니다.
           # 일정 실행과 수동 실행은 예전처럼 셋을 다 돕니다.
-          NEWS=1; KW=1; TREND=1
+          NEWS=1; KW=1
           if [ "$EVENT" = "issues" ]; then
-            NEWS=0; KW=0; TREND=0
+            NEWS=0; KW=0
             case "$ISSUE_TITLE" in
               "뉴스:"*)   NEWS=1 ;;
-              "트렌드:"*) TREND=1 ;;
               "리서치:"*) KW=1 ;;
             esac
           fi
@@ -93,14 +91,13 @@ jobs:
           if [ "$EVENT" = "schedule" ]; then
             TODAY=$(TZ=Asia/Seoul date +%F)
             if grep -q "\"collected_at\": \"$TODAY\"" data/latest_naver_keywords.json 2>/dev/null; then
-              NEWS=0; KW=0; TREND=0
+              NEWS=0; KW=0
               echo "오늘($TODAY) 이미 수집했습니다. 이번 예약은 건너뜁니다."
             fi
           fi
           echo "news=$NEWS"   >> "$GITHUB_OUTPUT"
           echo "kw=$KW"       >> "$GITHUB_OUTPUT"
-          echo "trend=$TREND" >> "$GITHUB_OUTPUT"
-          echo "이번에 돌릴 것: 뉴스=$NEWS 키워드=$KW 트렌드=$TREND"
+          echo "이번에 돌릴 것: 뉴스=$NEWS 키워드=$KW"
 
       - name: 네이버 연결 확인
         if: steps.plan.outputs.news == '1' || steps.plan.outputs.kw == '1'
@@ -203,25 +200,20 @@ jobs:
           printf 'kw=%s\n' "$(printf '%s, ' "${ARGS[@]}" | sed 's/, $//')" >> "$GITHUB_OUTPUT"
           python naver_keyword.py "${ARGS[@]}"
 
-      - name: 트렌드 리포트 수집
-        if: steps.plan.outputs.trend == '1'
-        continue-on-error: true
-        run: python trend_sources.py
-
       - name: 결과 커밋
-        if: steps.plan.outputs.news == '1' || steps.plan.outputs.kw == '1' || steps.plan.outputs.trend == '1'
+        if: steps.plan.outputs.news == '1' || steps.plan.outputs.kw == '1'
         run: |
           git config user.name  "naver-collector"
           git config user.email "actions@users.noreply.github.com"
           mkdir -p data
           # 날짜만 쓰면 같은 날 두 번째 실행이 첫 번째를 덮어씁니다. 시각까지 붙입니다.
           stamp=$(TZ=Asia/Seoul date +%Y-%m-%d_%H%M)
-          for f in naver_news.json naver_keywords.json trend_sources.json; do
+          for f in naver_news.json naver_keywords.json; do
             [ -f "$f" ] && cp "$f" "data/${stamp}_${f}" && cp "$f" "data/latest_${f}"
           done
           # 타임스탬프 스냅샷은 되짚어 볼 때만 씁니다. 종류별 최근 8개만 남깁니다.
           # 안 지우면 수집 한 번에 2~3MB 씩 저장소가 커집니다.
-          for kind in naver_news naver_keywords trend_sources; do
+          for kind in naver_news naver_keywords; do
             ls -1 data/20??-??-??_????_"$kind".json 2>/dev/null | sort | head -n -8 | while read -r old; do
               git rm -q --ignore-unmatch -- "$old" 2>/dev/null || rm -f -- "$old"
               echo "오래된 스냅샷 삭제: $old"
@@ -243,7 +235,7 @@ jobs:
           exit 1
 
       - uses: actions/upload-artifact@v4
-        if: steps.plan.outputs.news == '1' || steps.plan.outputs.kw == '1' || steps.plan.outputs.trend == '1'
+        if: steps.plan.outputs.news == '1' || steps.plan.outputs.kw == '1'
         with:
           name: naver-json
           path: '*.json'
@@ -255,6 +247,6 @@ jobs:
           NUM: ${{ github.event.issue.number }}
           KW: ${{ steps.kw.outputs.kw }}
         run: |
-          DONE="뉴스=${{ steps.plan.outputs.news }} 키워드=${{ steps.plan.outputs.kw }} 트렌드=${{ steps.plan.outputs.trend }}"
+          DONE="뉴스=${{ steps.plan.outputs.news }} 키워드=${{ steps.plan.outputs.kw }}"
           gh issue comment "$NUM" --body "수집 완료 ($DONE) ${KW:+/ 키워드: $KW} / 결과는 data/latest_*.json 에 쌓였습니다. 대시보드에는 자동으로 올라가지 않으니 Claude 에게 반영을 요청하세요."
           gh issue close "$NUM"
