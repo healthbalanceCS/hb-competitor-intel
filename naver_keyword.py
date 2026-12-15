@@ -112,6 +112,26 @@ def parse_group(arg):
     return name, kws
 
 
+DAILY_DAYS = 90   # 일간은 최근 90일만. 1년치는 양이 너무 커집니다.
+
+
+def daily_batch(c, kws, s, e):
+    """같은 묶음을 일간으로 한 번 더. 대시보드가 여기서 주간을 만듭니다."""
+    groups = [parse_group(k) for k in kws]
+    body = {"startDate": s, "endDate": e, "timeUnit": "date",
+            "keywordGroups": [{"groupName": n, "keywords": t} for n, t in groups]}
+    r = call(c, TREND, body=body)
+    if isinstance(r, dict) and "error" in r:
+        return {n: dict(r) for n, _ in groups}
+    out = {}
+    for g in r.get("results", []):
+        pts = g.get("data", [])
+        out[g.get("title")] = {
+            "days": [p.get("period") for p in pts],
+            "daily": [round(float(p.get("ratio", 0)), 1) for p in pts]}
+    return out
+
+
 def monthly_batch(c, kws, s, e):
     """키워드 최대 5개를 한 호출로. 한 응답 내에서 상호 비교 가능.
 
@@ -230,10 +250,12 @@ def main():
     # 그래프 눈금 간격이 일정합니다. 이번 달은 날짜가 덜 차서 값이 낮게 나옵니다.
     e = t - dt.timedelta(days=1)
     s = (e.replace(day=1) - dt.timedelta(days=365)).replace(day=1)
+    e_d = e
     s, e = s.isoformat(), e.isoformat()
 
     out = {"collected_at": t.isoformat(), "period": [s, e], "keywords": {},
            "method": {
+               "일간추이": "검색어트렌드 API, 최근 %d일. 주간은 대시보드가 이 값을 월요일 기준으로 더해 다시 100 으로 맞춘 값입니다" % DAILY_DAYS,
                "월별추이": "검색어트렌드 API. 같은 batch 번호끼리만 크기 비교 가능. 절대 검색수 아님. 마지막 달은 진행 중이라 날짜가 덜 찼습니다",
                "기기/성별/연령": "쇼핑인사이트 키워드 API. 네이버쇼핑 클릭 기준 비중(%)",
                "문서수": "네이버 검색 API total. 콘텐츠 경쟁강도 대용이며 광고 경쟁강도가 아님",
@@ -242,17 +264,30 @@ def main():
     print("기간 %s ~ %s" % (s, e), file=sys.stderr)
 
     # 1) 월별 추이: 5개씩 묶어서
+    ds = (e_d - dt.timedelta(days=DAILY_DAYS - 1)).isoformat()
     batches = [[GROUPARG[k] for k in kws[i:i + GROUP_MAX]]
                for i in range(0, len(kws), GROUP_MAX)]
+    daily = {}
     monthly = {}
     for bi, batch in enumerate(batches, 1):
         print("\n[월별추이 batch %d] %s" % (bi, ", ".join(batch)), file=sys.stderr)
         got = monthly_batch(c, batch, s, e)
-        for k in batch:
-            monthly[k] = (got[k], bi)
-        for k in batch:
-            v = got[k]
-            if isinstance(v, dict):
+        # batch 는 '주제어=하위...' 형태이고 응답은 주제어로 옵니다. 주제어로 맞춥니다.
+        names = [parse_group(a)[0] for a in batch]
+        for k in names:
+            monthly[k] = (got.get(k, {"error": "no_trend_data"}), bi)
+        # 같은 묶음을 일간으로 한 번 더. 주간은 대시보드가 여기서 계산합니다.
+        print("[일간 batch %d] %s ~ %s" % (bi, ds, e), file=sys.stderr)
+        gd = daily_batch(c, batch, ds, e)
+        for k in names:
+            v = gd.get(k)
+            if isinstance(v, dict) and "days" in v:
+                daily[k] = v
+            else:
+                print("   %s 일간 없음" % k, file=sys.stderr)
+        for k in names:
+            v = got.get(k)
+            if isinstance(v, dict) or v is None:
                 print("   %s 실패 %s" % (k, v), file=sys.stderr)
             elif not v:
                 # 검색량이 네이버 기준 아래면 트렌드 data 가 빈 배열로 옵니다.
@@ -307,6 +342,10 @@ def main():
         it["docs"] = doc_counts(c, kw)
         print("      %s" % it["docs"], file=sys.stderr)
 
+        d = daily.get(kw)
+        if d:
+            it["days"] = d["days"]
+            it["daily"] = d["daily"]
         out["keywords"][kw] = it
         time.sleep(0.3)
 
