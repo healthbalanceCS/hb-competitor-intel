@@ -27,7 +27,7 @@ concurrency:
 # 예전에는 뉴스 쪽만 naver_news.py 안에 따로 박혀 있어서, 예약 실행이
 # 1년 가까이 묵은 목록으로 검색했습니다.
 env:
-  RIVALS_CSV: "헬스헬퍼, 비에날씬, 푸드올로지, 에스더포뮬러"
+  RIVALS_CSV: "비에날씬, 푸드올로지, 에스더포뮬러, 올록담"
 
 permissions:
   contents: write

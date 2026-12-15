@@ -90,13 +90,42 @@ def call(c, url, body=None, params=None, tries=3):
     return last
 
 
+def parse_group(arg):
+    """'주제어=하위1;하위2' 를 (주제어, [검색어...]) 로 가릅니다.
+
+    네이버 검색어트렌드는 한 그룹의 검색어들을 하나로 합산해 지수를 냅니다.
+    대시보드가 쉼표로 주제어를 가르므로 하위 검색어는 세미콜론으로 잇습니다.
+    '=' 가 없으면 예전처럼 주제어 하나짜리 그룹입니다.
+    """
+    name, sep, rest = arg.partition("=")
+    name = name.strip()
+    if not sep:
+        return name, [name]
+    subs = [x.strip() for x in rest.split(";") if x.strip()]
+    # 주제어는 네이버가 자동으로 포함하지 않습니다. 직접 넣습니다.
+    kws = [name] + [x for x in subs if x != name]
+    # 한 그룹 20개가 상한입니다. 넘으면 뒤를 버리고 경고합니다.
+    if len(kws) > 20:
+        print("   [경고] %s: 검색어 %d개라 20개까지만 씁니다" % (name, len(kws)),
+              file=sys.stderr)
+        kws = kws[:20]
+    return name, kws
+
+
 def monthly_batch(c, kws, s, e):
-    """키워드 최대 5개를 한 호출로. 한 응답 내에서 상호 비교 가능."""
+    """키워드 최대 5개를 한 호출로. 한 응답 내에서 상호 비교 가능.
+
+    kws 의 각 항목은 '주제어' 또는 '주제어=하위1;하위2' 입니다.
+    """
+    groups = [parse_group(k) for k in kws]
+    for name, terms in groups:
+        if len(terms) > 1:
+            print("   합산 %s <- %s" % (name, ", ".join(terms[1:])), file=sys.stderr)
     body = {"startDate": s, "endDate": e, "timeUnit": "month",
-            "keywordGroups": [{"groupName": k, "keywords": [k]} for k in kws]}
+            "keywordGroups": [{"groupName": n, "keywords": t} for n, t in groups]}
     r = call(c, TREND, body=body)
     if isinstance(r, dict) and "error" in r:
-        return {k: dict(r) for k in kws}
+        return {n: dict(r) for n, _ in groups}
     out = {}
     for res in r.get("results", []):
         out[res.get("title")] = [
@@ -191,7 +220,10 @@ def doc_counts(c, kw):
 
 
 def main():
-    kws = sys.argv[1:] or KEYWORDS
+    raw = sys.argv[1:] or KEYWORDS
+    # 월별추이만 그룹을 씁니다. 쇼핑인사이트와 문서수는 주제어 하나로 조회합니다.
+    kws = [parse_group(a)[0] for a in raw]
+    GROUPARG = {parse_group(a)[0]: a for a in raw}
     c = creds()
     t = dt.date.today()
     # 어제까지 받습니다. 이번 달도 들어오고, 월 수가 13개로 유지돼
@@ -210,7 +242,8 @@ def main():
     print("기간 %s ~ %s" % (s, e), file=sys.stderr)
 
     # 1) 월별 추이: 5개씩 묶어서
-    batches = [kws[i:i + GROUP_MAX] for i in range(0, len(kws), GROUP_MAX)]
+    batches = [[GROUPARG[k] for k in kws[i:i + GROUP_MAX]]
+               for i in range(0, len(kws), GROUP_MAX)]
     monthly = {}
     for bi, batch in enumerate(batches, 1):
         print("\n[월별추이 batch %d] %s" % (bi, ", ".join(batch)), file=sys.stderr)
