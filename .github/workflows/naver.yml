@@ -36,12 +36,18 @@ permissions:
 jobs:
   collect:
     runs-on: ubuntu-latest
-    # 이슈로 들어온 경우: 저장소 주인이 연 아래 접두어 이슈만 받는다.
+    # 이슈로 들어온 경우: 저장소에 권한이 있는 사람이 연 아래 접두어 이슈만 받는다.
     # 공개 저장소라 아무나 이슈를 열 수 있으므로 반드시 필요한 조건입니다.
     #   리서치:  키워드만    뉴스:  뉴스만
+    #
+    # 예전에는 issue.user.login == repository_owner 로 봤습니다. 개인 계정일 때만
+    # 맞는 조건입니다. 조직으로 옮기면 repository_owner 가 조직 이름이 되는데
+    # 어떤 개인 계정도 조직 이름과 같을 수 없어 모든 이슈가 막힙니다.
+    # author_association 은 개인 저장소에서는 OWNER, 조직 저장소에서는
+    # MEMBER 나 COLLABORATOR 로 와서 양쪽 다 돌아갑니다.
     if: >
       github.event_name != 'issues' ||
-      (github.event.issue.user.login == github.repository_owner &&
+      (contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association) &&
        (startsWith(github.event.issue.title, '리서치:') ||
         startsWith(github.event.issue.title, '뉴스:')))
     steps:
